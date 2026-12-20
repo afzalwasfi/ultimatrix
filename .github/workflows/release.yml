@@ -1,0 +1,52 @@
+name: Windows release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install pyinstaller==6.22.3
+      - run: python -m PyInstaller --onefile --name Ultimatrix --icon icon.ico --add-data "index.html:." app.py
+      - name: Check packaged dashboard
+        shell: python
+        run: |
+          import os, subprocess, tempfile, urllib.request
+          with tempfile.TemporaryDirectory() as folder:
+              p = subprocess.Popen(['dist/Ultimatrix.exe','--test'],stdout=subprocess.PIPE,text=True,env=dict(os.environ,ULTIMATRIX_DATA=folder))
+              try:
+                  url = p.stdout.readline().split('|')[-1].strip()
+                  assert url.startswith('http://127.0.0.1:')
+                  assert b'Ultimatrix' in urllib.request.urlopen(url,timeout=10).read()
+              finally:
+                  subprocess.run(['taskkill','/PID',str(p.pid),'/T','/F'])
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/Ultimatrix.exe
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+      - name: Publish version 1.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum Ultimatrix.exe > SHA256SUMS.txt
+          gh release create v1.0.0 Ultimatrix.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'Ultimatrix v1.0.0 for Windows' --notes 'Download Ultimatrix.exe and double-click to open the dashboard. Keep the console open during use. Windows x64, unsigned. No Python installation needed.'
